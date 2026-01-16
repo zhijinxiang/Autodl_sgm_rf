@@ -1,0 +1,52 @@
+初始四个文件按运行顺序排列：
+sgm_pred_create.py，generate_sceneflow_conf.py，rf_sceneflow_train.py，rf_test_cudasgm.py
+主要是disp_pfm_10feat_conf
+
+rf_sceneflow_train_new.py,rf_sceneflow_test_new.py
+采样精度，明确失效信号，假如左右对称检查，引入梯度/纹理先验特征，将目标替换为视差与真值负绝对值
+我将把新脚本的窗口从 3/7/11/17 改为 3/7/11/15，并同步更新特征列名。关于 mask_invalid：当前已是“无效=1，有效=0”，且 cross 本身提供了连续取值，通常无需再拆成两维。接下来我先完成窗口更新。
+
+发现的问题与说明
+
+置信度映射：已从“线性裁剪”修正为“指数映射”，避免负值全被裁到 0。建议加入 --tau 调参（已加）。进一步稳健性：
+在推理中对 y 做轻度下限截断，如 y = clip(y, -Ymax, 0) 防止极端负值导致下溢（可选，通常不必）。
+训练路径拼写：你最近一次训练命令里 drving_111_lr 拼写错误，应为 driving_111_lr，这会导致 Exit Code: 1。请更正路径后重试。
+PFM 尺寸一致性：训练脚本 pfm_read 已压缩 Pf/PF 到 (H,W) 并与 dL_u16.shape 比较；如仍出现 无有效样本用于训练，说明 GT 与 PNG 尺寸不一致或有缺少文件。建议先用 1 个样本打印三者形状确认。
+mask_invalid 的含义：当前它作为一个特征参与学习，但不会屏蔽标签；这符合“让模型学习失效上下文”的思路。如果你希望失效像素的标签固定为低置信（如 0），可以在训练时对 invalid 位置直接设 y=-Inf 或更实用的 y=-Emax 来强化学习（可选）。
+归一化与数值尺度：树模型不强制归一化，但以下实践更稳健：
+限制误差范围：训练 err = |dL-GT| 可裁到 [0, Emax]（如 10 像素）再取负，避免过大误差主导分裂。
+稳定 cross 范围：目前 cross = -|diff|，无需另行缩放；保持与 y 同量纲是有益的。
+FIL 兼容：推理已做 FIL 的多版本兼容与批量预测拆分；训练使用 cuML RF 与推理一致，无额外问题。
+建议的小改进（可选）
+
+推理模式开关：增加 --conf_mode exp|linear|hybrid 与 --emax，满足不同场景：
+exp: conf=exp(y/τ)（默认）
+linear: 基于误差标尺 conf=max(0, 1 - |err|/Emax)（需要模型输出 y 转回 err=-y）
+hybrid: 小误差线性、大误差指数（E0+τ）
+训练误差裁剪：在 rf_sceneflow_train_new.py 里将 diff 裁到 [0,Emax]（如 10）再 y=-diff，提升鲁棒性。
+调参建议：τ=2.0 起步；若图偏暗 → τ=2.5/3.0；若想更“二值” → τ=1.5。
+
+- 窗口更新: 训练/推理新脚本均改为 3/7/11/15（half_sizes=1,3,5,7），每窗统计为 |d-median|、std、range。
+- 特征列名: 两个脚本都会在运行时打印一次；顺序如下
+  - cross_lr, mask_invalid, cross_rl_back
+  - med_diff_k3, std_k3, range_k3
+  - med_diff_k7, std_k7, range_k7
+  - med_diff_k11, std_k11, range_k11
+  - med_diff_k15, std_k15, range_k15
+  - grad_mean_k9, grad_std_k9（仅在提供 `--left_image_dir` 时出现）
+
+关于 mask_invalid 一维 vs 两维
+- 当前实现: mask_invalid 为一维二值特征，语义是“无效=1，有效=0”。这正符合你说的“没有值时设为1”。当有效时 cross 本身（≤0）提供了连续的误差强弱信息，因此通常不需要再为 mask 拆出“具体值”的一维。
+- 为什么一维足够:
+  - 有效性与数值强度已经由 “mask_invalid + cross” 共同表达：mask 负责是否有效，cross 负责有效时的大小；两者正交、信息不重复。
+  - 再加一维“具体值”会与 cross 高度共线，通常不会提升分裂质量，反而增维。
+- 若你坚持两维方案:
+  - 可做“mask_invalid, cross_filled”两维：对无效像素令 cross_filled=0（或常数），对有效像素为原 cross；但这与“现有 cross + mask”本质等价。若要我改，我也可以按此实现。
+
+需要我把旧版 `rf_sceneflow_train.py` / `rf_test_cudasgm.py` 也同步到 3/7/11/15 与三统计吗？或者要我把 mask_invalid 改成你指定的两维编码，我可以马上改。
+
+已进行更改。
+
+left_only对应去除前两维
+left_only_noimg对应保留中间13维度
+15feat对应去除最后两维

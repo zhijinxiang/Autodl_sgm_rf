@@ -1,0 +1,1 @@
+先使用sgm_pred_create_pfm.py生成视差图，pfm和npy格式，然后使用rf_train_10feat_grad_pfm.py训练，最后用rf_sceneflow_test_10feat_grad_pfm.py训练，可用pkl名称去寻找训练对应的测试文件，注意真值过滤这个功能
